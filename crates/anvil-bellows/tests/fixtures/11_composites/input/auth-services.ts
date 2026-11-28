@@ -12,6 +12,6 @@ export class SessionAuthn implements AuthnService<User, "bearerAuth"> {
 
 export class RoleAuthz implements AuthzService {
   authorize(req: unknown, user: unknown): AuthzDecision {
-    return "next";
+    return "allow";
   }
 }

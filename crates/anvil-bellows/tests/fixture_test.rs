@@ -108,7 +108,7 @@ fn write_stubs(root: &Path) {
          export interface AuthnService<U = unknown, Scheme extends string = never> {\n\
            identify(req: any): AuthnResult<U> | Promise<AuthnResult<U>>;\n\
          }\n\
-         export type AuthzDecision = \"allow\" | \"deny\" | \"next\";\n\
+         export type AuthzDecision = \"allow\" | \"deny\";\n\
          export interface AuthzService {\n\
            authorize(req: any, user: unknown): AuthzDecision | Promise<AuthzDecision>;\n\
          }\n\

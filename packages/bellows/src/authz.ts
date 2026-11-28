@@ -15,7 +15,8 @@ export interface AuthnService<U = unknown, Scheme extends string = never> {
   identify(req: Request): AuthnResult<U> | Promise<AuthnResult<U>>;
 }
 
-export type AuthzDecision = "allow" | "deny" | "next";
+/** Every service on a route must return `"allow"`; the first `"deny"` responds 403. */
+export type AuthzDecision = "allow" | "deny";
 
 export interface AuthzService {
   authorize(req: Request, user: unknown): AuthzDecision | Promise<AuthzDecision>;
