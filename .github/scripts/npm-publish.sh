@@ -4,7 +4,7 @@
 set -e
 pnpm pack
 tgz=$(ls *.tgz | head -1)
-npm publish "$tgz" --provenance --access public || {
+npm publish "$tgz" --provenance --access public --tag "${NPM_DIST_TAG:-latest}" || {
   code=$?
   pkg=$(jq -r .name package.json)
   ver=$(jq -r .version package.json)

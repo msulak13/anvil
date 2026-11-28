@@ -34,6 +34,7 @@ Briefly, what else did we look at, and why didn't we pick it?
 | 0005 | [NestJS-like controllers plugin](./0005-nestjs-controllers-plugin.md) | Proposed |
 | 0008 | [Composite decorators for bellows controllers](./0008-bellows-composite-decorators.md) | Accepted |
 | 0009 | [Bellows auth pipeline: all-of authz, hooks between authn and authz](./0009-bellows-auth-pipeline.md) | Proposed |
+| 0010 | [Release versions from git tags](./0010-release-versions-from-git-tags.md) | Proposed |
 
 ## When to write a new one
 

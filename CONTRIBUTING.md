@@ -54,6 +54,19 @@ pnpm -r typecheck   # tsc --noEmit on every TS package
 
 CI runs the same set on Linux, macOS, and Windows.
 
+## Releasing
+
+Package versions come from the release tag (ADR-0010); every committed `package.json` stays at `0.0.0`.
+
+1. Create a GitHub release with a `v<semver>` tag on the commit to ship. The version must be higher than every package's published `latest`, or npm moves `latest` backwards:
+   ```bash
+   gh release create v0.1.0 --target main --generate-notes
+   ```
+2. `release-npm` publishes every package at `0.1.0`. Mark the release as a prerelease (or use a tag like `v0.1.0-rc.1`) to publish under the `next` dist-tag.
+3. To re-run a release, dispatch `release-npm` with the existing tag.
+
+To preview the stamp locally: `pnpm exec nx release version 0.1.0 --dry-run`.
+
 ## Documentation expectations
 
 Documentation is a first-class deliverable. Every milestone:
