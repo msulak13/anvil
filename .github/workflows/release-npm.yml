@@ -1,10 +1,12 @@
 # Single release workflow for all npm packages.
 #
-# Builds native binaries for every platform in parallel, then publishes
-# everything through one job that holds the npm OIDC trust.
+# Publishing a GitHub release tagged `v<semver>` (e.g. `v0.1.0`, `v0.1.0-rc.1`)
+# publishes every package at that version. Package versions are not committed:
+# `nx release version` stamps them from the tag before packing. A prerelease
+# (GitHub's flag, or a semver prerelease suffix) publishes under the `next`
+# dist-tag; anything else under `latest`.
 #
-# Triggered manually (workflow_dispatch) or on an `npm-v*` git tag
-# (e.g. `npm-v0.3.0`).
+# `workflow_dispatch` re-runs a release for an existing tag.
 #
 # Required secret: NPM_TOKEN configured for the @anvil-di scope with
 # OIDC provenance linked to this workflow file.
@@ -12,16 +14,56 @@
 name: release-npm
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
-  push:
-    tags:
-      - "npm-v*"
+    inputs:
+      tag:
+        description: "Existing release tag to publish, e.g. v0.1.0"
+        required: true
+        type: string
+
+concurrency:
+  group: release-npm-${{ github.event.release.tag_name || inputs.tag }}
 
 permissions:
   contents: read
   id-token: write   # npm provenance
 
 jobs:
+  # ── version from the release tag ────────────────────────────────────
+
+  version:
+    name: resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      dist_tag: ${{ steps.resolve.outputs.dist_tag }}
+    steps:
+      - id: resolve
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          PRERELEASE: ${{ github.event.release.prerelease || false }}
+        run: |
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$TAG" =~ $semver ]]; then
+            echo "::error::Release tag '$TAG' is not v<semver>"
+            exit 1
+          fi
+          version="${TAG#v}"
+          if [[ "$PRERELEASE" == "true" || "$version" == *-* ]]; then
+            dist_tag=next
+          else
+            dist_tag=latest
+          fi
+          {
+            echo "tag=$TAG"
+            echo "version=$version"
+            echo "dist_tag=$dist_tag"
+          } >> "$GITHUB_OUTPUT"
+
   # ── native binary builds ────────────────────────────────────────────
 
   build-anvil-cli:
@@ -47,9 +89,12 @@ jobs:
             os: windows-latest
             package: anvil-cli-win32-x64
             bin: anvil.exe
+    needs: version
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -92,9 +137,12 @@ jobs:
             os: windows-latest
             package: bellows-cli-win32-x64
             bin: anvil-bellows.exe
+    needs: version
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -137,9 +185,12 @@ jobs:
             os: windows-latest
             package: bellows-openapi-cli-win32-x64
             bin: anvil-bellows-openapi.exe
+    needs: version
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -163,11 +214,15 @@ jobs:
 
   publish:
     name: publish to npm
-    needs: [build-anvil-cli, build-bellows-cli, build-bellows-openapi-cli]
+    needs: [version, build-anvil-cli, build-bellows-cli, build-bellows-openapi-cli]
     runs-on: ubuntu-latest
+    env:
+      NPM_DIST_TAG: ${{ needs.version.outputs.dist_tag }}
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
 
       - uses: pnpm/action-setup@v4
 
@@ -190,6 +245,13 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile=false
+
+      - name: Stamp package versions from the release tag
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          NX_DAEMON: "false"
+          NX_NO_CLOUD: "true"
+        run: pnpm exec nx release version "$VERSION"
 
       - name: Build WASM package
         run: pnpm -C packages/anvil-codegen-wasm run build:wasm
@@ -225,23 +287,23 @@ jobs:
       # publishes via OIDC; skips gracefully if the version is already live.
       - name: Publish @anvil-di/anvil
         working-directory: packages/anvil
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       - name: Publish @anvil-di/anvil-codegen-wasm
         working-directory: packages/anvil-codegen-wasm
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       - name: Publish @anvil-di/bellows
         working-directory: packages/bellows
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       - name: Publish @anvil-di/anvil-unplugin
         working-directory: packages/anvil-unplugin
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       - name: Publish @anvil-di/bellows-openapi
         working-directory: packages/bellows-openapi
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       # Platform packages — native binaries staged above
       - name: Publish anvil-cli platform packages
@@ -249,7 +311,7 @@ jobs:
           for pkg in anvil-cli-darwin-arm64 \
                      anvil-cli-linux-arm64 anvil-cli-linux-x64 \
                      anvil-cli-win32-x64; do
-            (cd packages/$pkg && bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh)
+            (cd packages/$pkg && bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh")
           done
 
       - name: Publish bellows-cli platform packages
@@ -257,7 +319,7 @@ jobs:
           for pkg in bellows-cli-darwin-arm64 \
                      bellows-cli-linux-arm64 bellows-cli-linux-x64 \
                      bellows-cli-win32-x64; do
-            (cd packages/$pkg && bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh)
+            (cd packages/$pkg && bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh")
           done
 
       - name: Publish bellows-openapi-cli platform packages
@@ -265,19 +327,19 @@ jobs:
           for pkg in bellows-openapi-cli-darwin-arm64 \
                      bellows-openapi-cli-linux-arm64 bellows-openapi-cli-linux-x64 \
                      bellows-openapi-cli-win32-x64; do
-            (cd packages/$pkg && bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh)
+            (cd packages/$pkg && bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh")
           done
 
       # Launcher shims — published last so platform packages exist when
       # npm resolves optionalDependencies on install
       - name: Publish @anvil-di/anvil-cli
         working-directory: packages/anvil-cli
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       - name: Publish @anvil-di/bellows-cli
         working-directory: packages/bellows-cli
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"
 
       - name: Publish @anvil-di/bellows-openapi-cli
         working-directory: packages/bellows-openapi-cli
-        run: bash $GITHUB_WORKSPACE/.github/scripts/npm-publish.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-publish.sh"

@@ -62,7 +62,7 @@ If a change blurs these boundaries (e.g. teaching `tsdi-core` about Oxc), stop a
 | `packages/anvil` | `@anvil-di/anvil` | Runtime decorator stubs (`@Inject`, `@Provides`, `@Module`, `@Component`, `@Singleton`, `@Binds`, `@Subcomponent`, `@IntoSet`). All no-ops. `@Singleton` has class + method overloads so `@Singleton @Provides` typechecks. Also the two runtime classes generated code uses: `Token<T>` and `Lazy<T>`. |
 | `packages/anvil-unplugin` | `@anvil-di/anvil-unplugin` | Bundler plugin (vite/rollup/webpack/rspack/esbuild). Runs `anvil build` on `buildStart`; watch mode debounces file changes. `mode: "wasm"` runs codegen in-process via the WASM package. Also deletes anvil/bellows no-op decorators from source before the bundler transforms them (`stripDecorators`, default on) — binding-based, not name-based, so a decorator from anywhere else is left alone. Exposed standalone at the `/strip` subpath. 33 tests, all green. |
 | `packages/anvil-cli` | `@anvil-di/anvil-cli` | Launcher shim. Resolves the native binary via `optionalDependencies` or the `TSDI_CLI_BIN` env var. |
-| `packages/anvil-cli-<platform>-<arch>` | `@anvil-di/anvil-cli-*` | Native binaries: darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64. Only win32-x64 committed; others filled by `release-cli.yml`. |
+| `packages/anvil-cli-<platform>-<arch>` | `@anvil-di/anvil-cli-*` | Native binaries: darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64. Only win32-x64 committed; others filled by `release-npm.yml`. |
 | `packages/anvil-codegen-wasm` | `@anvil-di/anvil-codegen-wasm` | WASM build of `crates/tsdi-codegen-wasm`. `wasm-opt = false` — oxc emits `memory.copy` that bundled wasm-opt rejects. 1.4 MB unoptimized is fine. |
 | `packages/bellows` | `@anvil-di/bellows` | Runtime types + decorator stubs for NestJS-style controller codegen (`Validator<T>`, `Body<S>`, `Query<S>`, `Params<S>`, `Responds<S>`, `withJsonSchema`, `RouteDefinition`, + Stage-3 decorator stubs, `bellowsCompose` + `BellowsComposite`). Also exports `PreBuildHook` + `bellowsCodegen()`. Bellows M1+M2. |
 | `packages/bellows-cli` | `@anvil-di/bellows-cli` | Launcher shim for the `anvil-bellows` native binary. Mirrors `anvil-cli`. Env var: `ANVIL_BELLOWS_CLI_BIN`. |
@@ -70,6 +70,8 @@ If a change blurs these boundaries (e.g. teaching `tsdi-core` about Oxc), stop a
 | `packages/bellows-openapi` | `@anvil-di/bellows-openapi` | Exports `bellowsOpenApi()` PostBuildHook factory. Runs `anvil-bellows-openapi` via env var or platform package. Bellows M5. |
 | `packages/bellows-openapi-cli` | `@anvil-di/bellows-openapi-cli` | Launcher shim for the `anvil-bellows-openapi` native binary. Mirrors `bellows-cli`. Env var: `ANVIL_BELLOWS_OPENAPI_CLI_BIN`. |
 | `packages/bellows-openapi-cli-<platform>-<arch>` | `@anvil-di/bellows-openapi-cli-*` | Native binaries: darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64. Only win32-x64 committed; others filled by CI release workflow. |
+
+Every `packages/*/package.json` stays at version `0.0.0`. Don't bump versions: a GitHub release tagged `v<semver>` stamps them in CI (ADR-0010).
 
 ## Milestone log
 
