@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -676,7 +677,7 @@ describe("bellowsRoutes authn/authz", () => {
     () => (identified ? { identified: true, user } : { identified: false });
 
   const authorize =
-    (decision: "allow" | "deny" | "next"): AuthzService["authorize"] =>
+    (decision: "allow" | "deny"): AuthzService["authorize"] =>
     () => decision;
 
   it("no authn/authz declared: request passes through unchanged", async () => {
@@ -748,13 +749,13 @@ describe("bellowsRoutes authn/authz", () => {
     }
   });
 
-  it("authz declared, none allow: 403, handler not called", async () => {
+  it("authz declared, a service denies: 403, handler not called", async () => {
     let handlerCalled = false;
     const routes: RouteDefinition[] = [
       {
         method: "GET",
         path: "/x",
-        authz: [{ authorize: authorize("next") }],
+        authz: [{ authorize: authorize("deny") }],
         handler: (_req, res) => {
           handlerCalled = true;
           res.json({ ok: true });
@@ -771,12 +772,19 @@ describe("bellowsRoutes authn/authz", () => {
     }
   });
 
-  it("authz declared, a service allows: handler runs", async () => {
+  it("authz declared, every service allows: each is consulted in order, handler runs", async () => {
+    const calls: string[] = [];
+    const allowing = (name: string): AuthzService => ({
+      authorize: () => {
+        calls.push(name);
+        return "allow";
+      },
+    });
     const routes: RouteDefinition[] = [
       {
         method: "GET",
         path: "/x",
-        authz: [{ authorize: authorize("next") }, { authorize: authorize("allow") }],
+        authz: [allowing("class"), allowing("method")],
         handler: (_req, res) => res.json({ ok: true }),
       },
     ];
@@ -784,6 +792,74 @@ describe("bellowsRoutes authn/authz", () => {
     try {
       const res = await fetch(`${url}/x`);
       expect(res.status).toBe(200);
+      expect(calls).toEqual(["class", "method"]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("authz declared, an earlier service allows and a later one denies: 403", async () => {
+    let handlerCalled = false;
+    const routes: RouteDefinition[] = [
+      {
+        method: "GET",
+        path: "/x",
+        authz: [{ authorize: authorize("allow") }, { authorize: authorize("deny") }],
+        handler: (_req, res) => {
+          handlerCalled = true;
+          res.json({ ok: true });
+        },
+      },
+    ];
+    const { url, close } = await serve(routes);
+    try {
+      const res = await fetch(`${url}/x`);
+      expect(res.status).toBe(403);
+      expect(handlerCalled).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("an error thrown by identify() reaches the error handler", async () => {
+    const routes: RouteDefinition[] = [
+      {
+        method: "GET",
+        path: "/x",
+        authn: [
+          {
+            identify: () => {
+              throw new ForbiddenError("not a member");
+            },
+          },
+        ],
+        handler: (_req, res) => res.json({ ok: true }),
+      },
+    ];
+    const { url, close } = await serve(routes);
+    try {
+      const res = await fetch(`${url}/x`);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "Forbidden", message: "not a member" });
+    } finally {
+      await close();
+    }
+  });
+
+  it("a rejection from authorize() reaches the error handler", async () => {
+    const routes: RouteDefinition[] = [
+      {
+        method: "GET",
+        path: "/x",
+        authz: [{ authorize: () => Promise.reject(new NotFoundError("no such practice")) }],
+        handler: (_req, res) => res.json({ ok: true }),
+      },
+    ];
+    const { url, close } = await serve(routes);
+    try {
+      const res = await fetch(`${url}/x`);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "Not Found", message: "no such practice" });
     } finally {
       await close();
     }
@@ -914,10 +990,10 @@ describe("bellowsRoutes authn/authz", () => {
   });
 });
 
-// --- bellowsRoutes: postAuth global middleware ---
+// --- bellowsRoutes: postAuthn global middleware ---
 
-describe("bellowsRoutes postAuth", () => {
-  it("runs after the authn cascade, in order, before route middleware", async () => {
+describe("bellowsRoutes postAuthn", () => {
+  it("runs after the authn cascade, in order, before authz and route middleware", async () => {
     const calls: string[] = [];
     let seenUser: unknown;
     const routes: RouteDefinition[] = [
@@ -929,6 +1005,14 @@ describe("bellowsRoutes postAuth", () => {
             identify: () => {
               calls.push("authn");
               return { identified: true, user: { id: "u1" } };
+            },
+          },
+        ],
+        authz: [
+          {
+            authorize: () => {
+              calls.push("authz");
+              return "allow";
             },
           },
         ],
@@ -945,29 +1029,61 @@ describe("bellowsRoutes postAuth", () => {
       },
     ];
     const { url, close } = await serve(routes, {
-      postAuth: [
+      postAuthn: [
         (_req, res, next) => {
-          calls.push("postAuth:1");
+          calls.push("postAuthn:1");
           seenUser = res.locals.user;
           next();
         },
         (_req, _res, next) => {
-          calls.push("postAuth:2");
+          calls.push("postAuthn:2");
           next();
         },
       ],
     });
     try {
       await fetch(`${url}/x`);
-      expect(calls).toEqual(["authn", "postAuth:1", "postAuth:2", "middleware", "handler"]);
+      expect(calls).toEqual(["authn", "postAuthn:1", "postAuthn:2", "authz", "middleware", "handler"]);
       expect(seenUser).toEqual({ id: "u1" });
     } finally {
       await close();
     }
   });
 
+  it("authz runs inside async context the hook opens", async () => {
+    const scope = new AsyncLocalStorage<string>();
+    let seen: string | undefined;
+    const routes: RouteDefinition[] = [
+      {
+        method: "GET",
+        path: "/x",
+        authn: [{ identify: () => ({ identified: true, user: { id: "u1" } }) }],
+        authz: [
+          {
+            authorize: async () => {
+              await Promise.resolve();
+              seen = scope.getStore();
+              return "allow";
+            },
+          },
+        ],
+        handler: (_req, res) => res.json({ ok: true }),
+      },
+    ];
+    const { url, close } = await serve(routes, {
+      postAuthn: (_req, _res, next) => scope.run("request-1", next),
+    });
+    try {
+      const res = await fetch(`${url}/x`);
+      expect(res.status).toBe(200);
+      expect(seen).toBe("request-1");
+    } finally {
+      await close();
+    }
+  });
+
   it("never runs when authn rejects the request", async () => {
-    let postAuthCalled = false;
+    let postAuthnCalled = false;
     const routes: RouteDefinition[] = [
       {
         method: "GET",
@@ -977,15 +1093,15 @@ describe("bellowsRoutes postAuth", () => {
       },
     ];
     const { url, close } = await serve(routes, {
-      postAuth: (_req, _res, next) => {
-        postAuthCalled = true;
+      postAuthn: (_req, _res, next) => {
+        postAuthnCalled = true;
         next();
       },
     });
     try {
       const res = await fetch(`${url}/x`);
       expect(res.status).toBe(401);
-      expect(postAuthCalled).toBe(false);
+      expect(postAuthnCalled).toBe(false);
     } finally {
       await close();
     }
@@ -1004,15 +1120,15 @@ describe("bellowsRoutes postAuth", () => {
       },
     ];
     const { url, close } = await serve(routes, {
-      postAuth: (_req, _res, next) => {
-        calls.push("postAuth");
+      postAuthn: (_req, _res, next) => {
+        calls.push("postAuthn");
         next();
       },
     });
     try {
       const res = await fetch(`${url}/x`);
       expect(res.status).toBe(200);
-      expect(calls).toEqual(["postAuth", "handler"]);
+      expect(calls).toEqual(["postAuthn", "handler"]);
     } finally {
       await close();
     }
@@ -1031,7 +1147,7 @@ describe("bellowsRoutes postAuth", () => {
       },
     ];
     const { url, close } = await serve(routes, {
-      postAuth: (_req, res) => {
+      postAuthn: (_req, res) => {
         res.status(429).json({ error: "too_many_requests" });
       },
     });

@@ -18,7 +18,7 @@ class NoopAuthn implements AuthnService<{ id: string }, "bearerAuth"> {
 
 class NoopAuthz implements AuthzService {
   authorize(): AuthzDecision {
-    return "next";
+    return "allow";
   }
 }
 

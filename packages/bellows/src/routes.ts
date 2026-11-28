@@ -51,15 +51,14 @@ export interface RouteDefinition {
    */
   authn?: AuthnService[];
   /**
-   * Ordered authorization cascade from `@Authz(...)` decorators (class-level
-   * first, then method-level), run only after authn succeeds (or when no
-   * `authn` is declared). The first non-`"next"` decision wins. When this is
-   * non-empty and every service returns `"next"` (or one returns `"deny"`),
-   * the route fails closed with 403 — undeclared means no authz check runs.
+   * Authorization checks from `@Authz(...)` decorators (class-level first,
+   * then method-level), run after authn and the `postAuthn` hooks. Every
+   * service must return `"allow"`; the first `"deny"` responds 403 and later
+   * services aren't consulted. Undeclared means no authz check runs.
    */
   authz?: AuthzService[];
   /**
-   * Ordered middleware run after authn/authz and before `handler`, from
+   * Ordered middleware run after authz and before `handler`, from
    * `@Middleware(...)` decorators (class-level first, then method-level). A
    * middleware that doesn't call `next()` short-circuits the request —
    * standard Express semantics.
@@ -68,56 +67,46 @@ export interface RouteDefinition {
   handler: (req: Request, res: Response) => void | Promise<void>;
 }
 
-/**
- * Build the combined authn → authz `RequestHandler` for a route, or
- * `undefined` when neither is declared (so undeclared routes are unaffected).
- */
-function buildAuthHandler(
-  authn: AuthnService[] = [],
-  authz: AuthzService[] = [],
-): RequestHandler | undefined {
-  if (authn.length === 0 && authz.length === 0) {
-    return undefined;
-  }
+/** Runs an async handler body, passing a thrown error or rejection to `next`. */
+function forwardErrors(
+  body: (req: Request, res: Response) => Promise<boolean>,
+): RequestHandler {
   return (req, res, next) => {
-    void (async () => {
-      let user: unknown;
-      if (authn.length > 0) {
-        let identified = false;
-        for (const service of authn) {
-          const result = await service.identify(req);
-          if (result.identified) {
-            identified = true;
-            user = result.user;
-            break;
-          }
-        }
-        if (!identified) {
-          res.status(401).json({ error: "unauthorized" });
-          return;
-        }
-      }
-      if (authz.length > 0) {
-        let allowed = false;
-        for (const service of authz) {
-          const decision = await service.authorize(req, user);
-          if (decision === "allow") {
-            allowed = true;
-            break;
-          }
-          if (decision === "deny") {
-            break;
-          }
-        }
-        if (!allowed) {
-          res.status(403).json({ error: "forbidden" });
-          return;
-        }
-      }
-      res.locals.user = user;
-      next();
-    })();
+    body(req, res).then(
+      (proceed) => {
+        if (proceed) next();
+      },
+      (err: unknown) => next(err),
+    );
   };
+}
+
+function buildAuthnHandler(authn: AuthnService[] = []): RequestHandler | undefined {
+  if (authn.length === 0) return undefined;
+  return forwardErrors(async (req, res) => {
+    for (const service of authn) {
+      const result = await service.identify(req);
+      if (result.identified) {
+        res.locals.user = result.user;
+        return true;
+      }
+    }
+    res.status(401).json({ error: "unauthorized" });
+    return false;
+  });
+}
+
+function buildAuthzHandler(authz: AuthzService[] = []): RequestHandler | undefined {
+  if (authz.length === 0) return undefined;
+  return forwardErrors(async (req, res) => {
+    for (const service of authz) {
+      if ((await service.authorize(req, res.locals.user)) !== "allow") {
+        res.status(403).json({ error: "forbidden" });
+        return false;
+      }
+    }
+    return true;
+  });
 }
 
 /**
@@ -174,18 +163,18 @@ export interface BellowsHooks {
   /** Runs after the response has been sent, for every request. */
   onResponse?: (req: Request, res: Response) => void;
   /**
-   * Global middleware injected into every route's chain after its authn/authz
-   * cascade and before its own `middleware` and handler, so it can read the
-   * identified `res.locals.user`. Routes declaring no `authn`/`authz` run it
-   * too — `res.locals.user` is simply unset there. Unlike `onRequest` this
+   * Global middleware injected into every route's chain after authn and
+   * before authz, so it can read the identified `res.locals.user` and
+   * `authorize()` runs inside whatever it sets up. Routes declaring no
+   * `authn` run it too, with `res.locals.user` unset. Unlike `onRequest` this
    * can't be a `router.use`: router-level middleware runs ahead of every
-   * route's auth handler, not after it.
+   * route's authn.
    */
-  postAuth?: RequestHandler | RequestHandler[];
+  postAuthn?: RequestHandler | RequestHandler[];
   /**
    * Error-handling middleware registered after all routes, so an `HttpError`
-   * thrown (or passed to `next`) by any route's auth handler, middleware, or
-   * handler is converted to a response — Express 5 forwards rejected
+   * thrown (or passed to `next`) by any route's `identify()`, `authorize()`,
+   * middleware, or handler is converted to a response — Express 5 forwards rejected
    * promises from async handlers automatically. Defaults to `errorHandler`
    * from `./errors.js`, which only ever intercepts its own `HttpError` —
    * anything else it forwards via `next(err)` rather than responding, so it
@@ -212,18 +201,20 @@ export function bellowsRoutes(routes: Iterable<RouteDefinition>, hooks: BellowsH
     });
   }
 
-  const postAuth = hooks.postAuth
-    ? Array.isArray(hooks.postAuth)
-      ? hooks.postAuth
-      : [hooks.postAuth]
+  const postAuthn = hooks.postAuthn
+    ? Array.isArray(hooks.postAuthn)
+      ? hooks.postAuthn
+      : [hooks.postAuthn]
     : [];
 
   for (const route of routes) {
-    const authHandler = buildAuthHandler(route.authn, route.authz);
+    const authnHandler = buildAuthnHandler(route.authn);
+    const authzHandler = buildAuthzHandler(route.authz);
     const handlers: RequestHandler[] = [
       ...(route.bodyParser ? [bodyParserMiddleware(route.bodyParser)] : []),
-      ...(authHandler ? [authHandler] : []),
-      ...postAuth,
+      ...(authnHandler ? [authnHandler] : []),
+      ...postAuthn,
+      ...(authzHandler ? [authzHandler] : []),
       ...(route.middleware ?? []),
       route.handler,
     ];
