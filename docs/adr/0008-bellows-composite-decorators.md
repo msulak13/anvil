@@ -130,6 +130,7 @@ Each of these is a `ParseDiagnostic` (exit code 1):
 - A composite from an un-annotated helper (`const AdminRoute = makePolicy("admin")`) has an inferred type the parser can't see, so it isn't applied and the build doesn't flag it. Annotating it `: BellowsComposite` turns that into a diagnostic.
 - `anvil-bellows` takes `oxc_resolver`, a workspace dependency already used by `anvil-parser`.
 - `@Returns(status, Schema)` isn't allowed inside composites, because `SchemaRef` has no origin to carry the definition file's import.
+- `anvil-unplugin`'s decorator strip recognizes composites the same way, so bundles don't need the definition module listed in `additionalModules`.
 - Watch mode reruns only for files under `entry` (`bellowsCodegen().shouldRerun`). A composite defined outside `entry` doesn't trigger a rebuild when it changes.
 
 ## Alternatives considered

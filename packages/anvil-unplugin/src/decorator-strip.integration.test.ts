@@ -41,6 +41,16 @@ export function Inject<T extends abstract new (...a: never[]) => unknown>(
 ): T {
   return t;
 }
+export function Middleware(..._fns: unknown[]): any {
+  return (t: unknown) => t;
+}
+export function bellowsCompose(..._d: unknown[]): (t: unknown, c: unknown) => void {
+  return () => {};
+}
+`;
+
+const POLICIES = `import { Middleware, bellowsCompose } from "@anvil-di/bellows";
+export const Audited = bellowsCompose(Middleware(() => undefined));
 `;
 
 /**
@@ -49,6 +59,7 @@ export function Inject<T extends abstract new (...a: never[]) => unknown>(
  * index.mjs` is the whole assertion.
  */
 const SOURCE = `import { Controller, Get, Inject } from "@anvil-di/bellows";
+import { Audited } from "./policies";
 
 @Inject
 export class Greeter {
@@ -58,10 +69,12 @@ export class Greeter {
 }
 
 @Controller("/calls")
+@Audited
 export class CallsController {
   constructor(private readonly greeter: Greeter) {}
 
   @Get("/:id")
+  @Audited
   findOne(id: string): string {
     return this.greeter.greet(id);
   }
@@ -74,6 +87,7 @@ beforeAll(() => {
   dir = mkdtempSync(path.join(tmpdir(), "anvil-strip-"));
   mkdirSync(path.join(dir, "src"), { recursive: true });
   writeFileSync(path.join(dir, "src", "stubs.ts"), STUBS, "utf8");
+  writeFileSync(path.join(dir, "src", "policies.ts"), POLICIES, "utf8");
   writeFileSync(path.join(dir, "src", "index.ts"), SOURCE, "utf8");
 });
 

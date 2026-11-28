@@ -155,6 +155,9 @@ export interface AnvilPluginOptions {
    * which corrupts the class. Because anvil's decorators do nothing at
    * runtime, deleting them before the bundler ever sees one sidesteps both.
    *
+   * `bellowsCompose` composites applied bare (`@AdminRoute`) are stripped
+   * too, wherever they're defined.
+   *
    * Pass an object to also strip a project's own marker decorators:
    *
    * ```ts

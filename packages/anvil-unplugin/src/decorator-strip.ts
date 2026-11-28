@@ -1,6 +1,9 @@
 import { parseSync } from "oxc-parser";
 import MagicString from "magic-string";
 import { createUnplugin, type UnpluginInstance } from "unplugin";
+import { CompositeIndex, localComposites } from "./composites.js";
+
+let compositeIndex: CompositeIndex | undefined;
 
 /**
  * Modules whose every export is a decorator with no runtime behaviour.
@@ -115,6 +118,29 @@ function walk(node: unknown, visit: (node: EstreeNode) => void): void {
 }
 
 /**
+ * Bare decorator names (`@AdminRoute`) that are `bellowsCompose` composites:
+ * declared in this file, or imported from a module that exports one.
+ */
+function compositeBindings(program: EstreeNode, id: string, bare: Set<string>): Set<string> {
+  const found = new Set([...localComposites(program)].filter((n) => bare.has(n)));
+  for (const node of (program["body"] as EstreeNode[] | undefined) ?? []) {
+    if (node.type !== "ImportDeclaration" || node["importKind"] === "type") continue;
+    const spec = (node["source"] as { value?: string } | undefined)?.value;
+    if (spec === undefined) continue;
+    for (const s of (node["specifiers"] as EstreeNode[] | undefined) ?? []) {
+      if (s.type !== "ImportSpecifier" || s["importKind"] === "type") continue;
+      const local = (s["local"] as { name?: string } | undefined)?.name;
+      if (local === undefined || !bare.has(local) || found.has(local)) continue;
+      const importedNode = s["imported"] as EstreeNode;
+      const imported = (importedNode["name"] ?? importedNode["value"]) as string;
+      compositeIndex ??= new CompositeIndex();
+      if (compositeIndex.isImportedComposite(id, spec, imported)) found.add(local);
+    }
+  }
+  return found;
+}
+
+/**
  * Delete every decorator that resolves to a no-op decorator module.
  *
  * Returns `null` when there is nothing to do — no such import, or no such
@@ -143,8 +169,9 @@ function walk(node: unknown, visit: (node: EstreeNode) => void): void {
  *
  * ## Safety
  *
- * Only decorators whose binding comes from a listed module are removed.
- * Anything else is left exactly where it is, so a decorator with real
+ * Only decorators whose binding comes from a listed module, or that are
+ * applied bare and bound to a `bellowsCompose` composite (`./composites.ts`),
+ * are removed. Anything else is left exactly where it is, so a decorator with real
  * behaviour survives into the output and fails loudly rather than being
  * silently dropped.
  *
@@ -168,16 +195,32 @@ export function stripNoopDecorators(
 
   const program = parsed.program as unknown as EstreeNode;
   const { named, namespaces } = noopBindings(program, patterns);
-  if (named.size === 0 && namespaces.size === 0) return null;
+
+  const decorators: EstreeNode[] = [];
+  walk(program, (node) => {
+    if (node.type === "Decorator") decorators.push(node);
+  });
+  const bare = new Set<string>();
+  for (const d of decorators) {
+    const expression = d["expression"] as EstreeNode;
+    if (expression.type === "Identifier" && !named.has(expression["name"] as string)) {
+      bare.add(expression["name"] as string);
+    }
+  }
+  const composites = bare.size === 0 ? new Set<string>() : compositeBindings(program, id, bare);
+  if (named.size === 0 && namespaces.size === 0 && composites.size === 0) return null;
 
   const ranges: Array<[number, number]> = [];
-  walk(program, (node) => {
-    if (node.type !== "Decorator") return;
-    const root = decoratorRoot(node["expression"] as EstreeNode);
-    if (root === null) return;
-    const owned = root.kind === "named" ? named.has(root.name) : namespaces.has(root.name);
+  for (const node of decorators) {
+    const expression = node["expression"] as EstreeNode;
+    const root = decoratorRoot(expression);
+    if (root === null) continue;
+    const owned =
+      root.kind === "named"
+        ? named.has(root.name) || (expression.type === "Identifier" && composites.has(root.name))
+        : namespaces.has(root.name);
     if (owned) ranges.push([node["start"] as number, node["end"] as number]);
-  });
+  }
   if (ranges.length === 0) return null;
 
   const s = new MagicString(code);
@@ -200,7 +243,7 @@ export function stripNoopDecorators(
  */
 export function mayContainNoopDecorators(code: string, options: StripOptions = {}): boolean {
   if (!DECORATOR_TOKEN_RE.test(code)) return false;
-  if (code.includes("@anvil-di/anvil") || code.includes("@anvil-di/bellows")) return true;
+  if (code.includes("@anvil-di/") || code.includes("bellowsCompose")) return true;
   for (const pattern of options.additionalModules ?? []) {
     if (typeof pattern === "string") {
       if (code.includes(pattern)) return true;
