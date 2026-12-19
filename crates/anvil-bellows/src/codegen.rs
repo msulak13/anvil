@@ -379,8 +379,8 @@ fn emit_controller_provider(s: &mut String, class_name: &str, ctor_params: &[Cto
 /// The generated module exports `OpenApiModule` — an `@Module` class with a single
 /// `@IntoSet @Provides` method that provides a `GET /openapi.json` route whose
 /// handler calls `buildSpec()`. `buildSpec()` constructs the full `OpenAPI` 3.1 spec
-/// at runtime using `zodToJsonSchema` from the `zod-to-json-schema` package, giving
-/// real component schemas instead of empty stubs.
+/// at runtime using Zod 4's `z.toJSONSchema`, giving real component schemas
+/// instead of empty stubs.
 pub fn emit_openapi_module(
     controller_files: &[ControllerFile],
     output_path: &Path,
@@ -451,11 +451,7 @@ fn build_openapi_ts(
         "import type {{ RouteDefinition }} from \"@anvil-di/bellows\";"
     )
     .unwrap();
-    writeln!(
-        s,
-        "import {{ zodToJsonSchema }} from \"zod-to-json-schema\";"
-    )
-    .unwrap();
+    writeln!(s, "import {{ z }} from \"zod\";").unwrap();
 
     let mut all_schemas: BTreeSet<String> = BTreeSet::new();
     for file in files {
@@ -512,7 +508,7 @@ fn build_openapi_ts(
         for ident in &all_schemas {
             writeln!(
                 s,
-                "        {ident}: zodToJsonSchema({ident}, {{ $refStrategy: \"none\" }}),"
+                "        {ident}: z.toJSONSchema({ident}, {JSON_SCHEMA_OPTIONS}),"
             )
             .unwrap();
         }
@@ -529,6 +525,12 @@ fn build_openapi_ts(
 
     s
 }
+
+/// Options for every emitted `z.toJSONSchema` call. `draft-7` and `io: "input"`
+/// describe what a client sends; `unrepresentable: "any"` renders `z.custom`,
+/// `z.date()` and the like as `{}` instead of throwing while the spec is built.
+const JSON_SCHEMA_OPTIONS: &str =
+    "{ target: \"draft-7\", io: \"input\", unrepresentable: \"any\" }";
 
 /// Runtime helper that explodes a Zod-derived object JSON Schema into one
 /// `OpenAPI` query parameter per property (issue #22). Emitted only when at least
@@ -646,13 +648,13 @@ fn openapi_emit_operation_ts(
                 // Explode the object schema into one query parameter per
                 // property at runtime. The Zod schema is the source of truth for
                 // property names, per-property schemas, and `required` — data the
-                // static IR doesn't carry — so we expand `zodToJsonSchema(...)`
+                // static IR doesn't carry — so we expand `z.toJSONSchema(...)`
                 // via the `queryParameters` helper rather than emit a single
                 // opaque `query` object param (issue #22).
                 let schema_id = &schema.ident;
                 writeln!(
                     s,
-                    "{indent}    ...queryParameters(zodToJsonSchema({schema_id}, {{ $refStrategy: \"none\" }})),"
+                    "{indent}    ...queryParameters(z.toJSONSchema({schema_id}, {JSON_SCHEMA_OPTIONS})),"
                 )
                 .unwrap();
             }

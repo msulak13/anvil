@@ -52,7 +52,7 @@ anvil-bellows-openapi --entry src/ --output openapi.yaml
 
 The tool must convert runtime schema objects (Zod, Valibot, ArkType, etc.) to JSON Schema objects for the OpenAPI document. Two mechanisms are supported:
 
-**Automatic Zod detection.** Zod schemas carry a `_def` property. The tool detects this structurally, imports `zod-to-json-schema` as an optional peer dependency, and converts automatically. No user configuration required for Zod projects.
+**Zod.** Schemas convert with Zod's own `z.toJSONSchema` (`target: "draft-7"`, `io: "input"`, `unrepresentable: "any"`), so Zod projects need no configuration. Zod 4 is required: Zod 3 has no `toJSONSchema`.
 
 **`JsonSchema` interface (other libraries).** The `Validator<T>` interface in `@anvil-di/bellows` is extended with an optional method:
 

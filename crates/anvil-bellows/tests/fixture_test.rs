@@ -177,17 +177,17 @@ fn write_stubs(root: &Path) {
     )
     .unwrap();
 
-    // zod-to-json-schema — provides zodToJsonSchema used by schema-route.module.anvil.ts
-    let zod_json_schema = root.join("node_modules/zod-to-json-schema");
-    std::fs::create_dir_all(&zod_json_schema).unwrap();
+    // zod — provides the `z.toJSONSchema` used by schema-route.module.anvil.ts
+    let zod = root.join("node_modules/zod");
+    std::fs::create_dir_all(&zod).unwrap();
     std::fs::write(
-        zod_json_schema.join("package.json"),
-        r#"{ "name": "zod-to-json-schema", "main": "index.ts", "types": "index.ts" }"#,
+        zod.join("package.json"),
+        r#"{ "name": "zod", "main": "index.ts", "types": "index.ts" }"#,
     )
     .unwrap();
     std::fs::write(
-        zod_json_schema.join("index.ts"),
-        "export function zodToJsonSchema(_schema: unknown, _options?: unknown): Record<string, unknown> { return {}; }\n",
+        zod.join("index.ts"),
+        "export const z = { toJSONSchema(_schema: unknown, _options?: unknown): Record<string, unknown> { return {}; } };\n",
     )
     .unwrap();
 
@@ -425,9 +425,7 @@ fn fixture_03_schema_params_query_params_exploded() {
 
     // The query param is expanded at runtime from the Zod schema.
     assert!(
-        openapi.contains(
-            "...queryParameters(zodToJsonSchema(OrderFilterQuery, { $refStrategy: \"none\" }))"
-        ),
+        openapi.contains("...queryParameters(z.toJSONSchema(OrderFilterQuery, {"),
         "query param should be exploded via queryParameters(...); got:\n{openapi}"
     );
     // The runtime expansion helper is emitted.
